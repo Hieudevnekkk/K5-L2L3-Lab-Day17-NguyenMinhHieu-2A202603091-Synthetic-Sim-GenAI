@@ -30,7 +30,7 @@ input[type=number]{width:5rem} textarea{box-sizing:border-box;width:100%}
   </div>
   <fieldset id="controls">
     <legend>Rectangle</legend>
-    <p>Bấm vào box nhỏ nhất tại điểm chọn. Kéo để thêm box. Lăn chuột để zoom.</p>
+    <p>Bấm vào box để chọn. Bấm lại cùng chỗ để chuyển sang box nằm chồng. Delete để xóa. Kéo để thêm box. Lăn chuột để zoom.</p>
     <label>Box <select id="boxes"></select></label><label>Lớp <select id="label"></select></label>
     <label>x trái <input id="x1" type="number" step="any"></label>
     <label>y trên <input id="y1" type="number" step="any"></label>
@@ -123,9 +123,16 @@ function paint(bounds) {
     const [x, y, r, b] = box.bounds;
     ctx.strokeStyle = i === selected ? "#ffe202" : "#36f7de";
     ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = (i === selected ? 3.5 : 1.5) / s;
     ctx.strokeRect(x, y, r - x, b - y);
+    if (i === selected) {
+      ctx.fillStyle = "rgba(255, 226, 2, .22)";
+      ctx.fillRect(x, y, r - x, b - y);
+      ctx.fillStyle = "#ffe202";
+    }
     ctx.fillText(box.label, x, Math.max(y - 2 / s, 12 / s));
   });
+  ctx.lineWidth = 1.5 / s;
   if (bounds) {
     const [x, y, r, b] = bounds;
     ctx.strokeStyle = "#ffe202";
@@ -261,6 +268,20 @@ function smallestBoxAt([x, y]) {
   });
   return index;
 }
+// Repeated clicks on the same spot step through overlapping boxes, smallest first.
+function boxToSelect([x, y]) {
+  if (!visible) return -1;
+  const pad = 4 / scale();
+  const area = i => {
+    const [l, t, r, b] = frame.boxes[i].bounds;
+    return (r - l) * (b - t);
+  };
+  const hits = frame.boxes.map((_, i) => i).filter(i => {
+    const [l, t, r, b] = frame.boxes[i].bounds;
+    return l - pad <= x && x <= r + pad && t - pad <= y && y <= b + pad;
+  }).sort((a, b) => area(a) - area(b));
+  return hits.length ? hits[(hits.indexOf(selected) + 1) % hits.length] : -1;
+}
 function dragBounds(start, [x, y]) {
   const [ax, ay] = imagePoint(start);
   const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(value)));
@@ -300,7 +321,10 @@ el("undo").onclick = undo;
   if (box) update(box.bounds, box, true);
 });
 document.addEventListener("keydown", event => {
-  if (event.target.matches("input,textarea,select,[contenteditable]")) return;
+  // Delete removes the selected box even when a list or checkbox has focus; text fields keep their keys.
+  const typing = event.target.matches("input:not([type=checkbox]),textarea,[contenteditable]");
+  const inControl = event.target.matches("input,select");
+  if (typing || (inControl && event.key !== "Delete")) return;
   if (event.key === "+" || event.key === "=") setZoom(zoom * 1.25);
   else if (event.key === "-" || event.key === "−") setZoom(zoom / 1.25);
   else if (editable && (event.key === "Delete" || event.key === "Backspace")) remove();
@@ -329,7 +353,7 @@ canvas.onpointermove = event => {
       offsetY = drag.offsetY + point[1] - drag.start[1];
       constrainPan();
       paint();
-    } else if (editable && Math.hypot(point[0] - drag.start[0], point[1] - drag.start[1]) >= 4) {
+    } else if (editable && Math.hypot(point[0] - drag.start[0], point[1] - drag.start[1]) >= 8) {
       paint(dragBounds(drag.start, imagePoint(point)));
     } else paint();
     return;
@@ -352,7 +376,7 @@ canvas.onpointerup = event => {
   drag = null;
   const point = screenPoint(event), at = imagePoint(point);
   const distance = Math.hypot(point[0] - start[0], point[1] - start[1]);
-  if (!pan && distance < 4) choose(smallestBoxAt(at));
+  if (distance < 8 && event.button === 0) choose(boxToSelect(at));
   else if (!pan && editable) {
     const bounds = dragBounds(start, at);
     if (bounds[0] < bounds[2] && bounds[1] < bounds[3]) {
